@@ -19,6 +19,7 @@ fn bench_physics(c: &mut Criterion) {
 fn bench_sign(c: &mut Criterion) {
     let sk = SigningKey::from_bytes(&[7u8; 32]);
     let mut msg = TelemetryMessage {
+        drone_id: 0,
         seq: 1,
         timestamp_ms: 1000,
         position: [0.0; 3],

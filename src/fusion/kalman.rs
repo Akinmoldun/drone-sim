@@ -2,15 +2,16 @@ use crate::math::Vec3;
 use nalgebra::{Matrix6, Vector6};
 
 pub struct KalmanFilter {
-    pub x: Vector6<f64>,
+    pub x: Vector6<f64>, // [px,py,pz,vx,vy,vz]
     pub p: Matrix6<f64>,
-    pub q: Matrix6<f64>,
-    pub outlier_gate: f64,
+    pub q: Matrix6<f64>,   // process noise
+    pub outlier_gate: f64, // reject GPS updates whose position residual exceeds this (meters)
 }
 
 impl KalmanFilter {
     pub fn new(initial: &Vector6<f64>) -> Self {
         let p = Matrix6::identity() * 10.0;
+        // small velocity uncertainty? keep
         let q = Matrix6::identity() * 0.01;
         Self {
             x: *initial,
@@ -21,6 +22,7 @@ impl KalmanFilter {
     }
 
     pub fn predict(&mut self, dt: f64) {
+        // F
         let mut f = Matrix6::identity();
         for i in 0..3 {
             f[(i, i + 3)] = dt;
@@ -30,6 +32,7 @@ impl KalmanFilter {
     }
 
     pub fn update_gps(&mut self, pos: Vec3, vel: Vec3, pos_std: f64, vel_std: f64) {
+        // measurement z = [pos, vel]
         let mut z = Vector6::zeros();
         z[0] = pos.x;
         z[1] = pos.y;
@@ -46,6 +49,7 @@ impl KalmanFilter {
         }
 
         let y = z - h * self.x;
+        // outlier gate on position residual
         let pos_residual = (y[0] * y[0] + y[1] * y[1] + y[2] * y[2]).sqrt();
         if pos_residual > self.outlier_gate {
             return;
@@ -83,6 +87,7 @@ mod tests {
         x0[4] = true_vel.y;
         x0[5] = true_vel.z;
         let mut kf = KalmanFilter::new(&x0);
+        // predict then update with same
         kf.predict(0.01);
         kf.update_gps(true_pos, true_vel, 1e-9, 1e-9);
         assert!((kf.position() - true_pos).norm() < 1e-3);
@@ -90,6 +95,7 @@ mod tests {
 
     #[test]
     fn outlier_gate_applies_small_innovation() {
+        // A residual inside the gate (3 sigma ~= 9 m, gate 50 m) must be applied.
         let mut kf = KalmanFilter::new(&nalgebra::Vector6::zeros());
         let p_before = kf.p.trace();
         kf.update_gps(Vec3::new(9.0, 0.0, 0.0), Vec3::zeros(), 3.0, 0.1);
@@ -106,6 +112,8 @@ mod tests {
 
     #[test]
     fn outlier_gate_rejects_large_innovation() {
+        // A residual outside the gate (20 sigma ~= 60 m > 50 m) must be rejected:
+        // state and covariance stay unchanged.
         let mut kf = KalmanFilter::new(&nalgebra::Vector6::zeros());
         let p_before = kf.p.clone();
         let x_before = kf.x.clone();
@@ -132,9 +140,10 @@ mod tests {
     fn no_diverge_1000() {
         let x0 = Vector6::zeros();
         let mut kf = KalmanFilter::new(&x0);
-        let mut rng_state = 0u64;
+        let rng_state = 0u64;
         for i in 0..1000 {
             kf.predict(0.01);
+            // gps update every 10 steps (0.1s at 100hz? actually 10 steps = 0.1s)
             if i % 10 == 0 {
                 kf.update_gps(Vec3::zeros(), Vec3::zeros(), 3.0, 0.1);
             }
