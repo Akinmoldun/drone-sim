@@ -7,7 +7,7 @@ use proptest::prelude::*;
 
 proptest! {
     #[test]
-    fn quat_normalized_unit(x in -10.0f64..10.0, y in -10.0f64..10.0, z in -10.0f64..10.0, a in -3.14f64..3.14) {
+    fn quat_normalized_unit(x in -10.0f64..10.0, y in -10.0f64..10.0, z in -10.0f64..10.0, a in -std::f64::consts::PI..std::f64::consts::PI) {
         let v = vec3(x,y,z);
         if v.norm() < 1e-9 { return Ok(()); }
         let q = quat_from_axis_angle(v, a);

@@ -4,7 +4,7 @@ use crate::sensors::{GpsReading, ImuReading};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 use std::fs::File;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
 use std::net::UdpSocket;
 
 /// Source of IMU samples.
@@ -38,7 +38,6 @@ impl SimImuSource {
             state,
             cfg: cfg.clone(),
             dt: 1.0 / cfg.rate_hz,
-
             t: 0.0,
             rng: StdRng::seed_from_u64(seed),
         }
@@ -59,33 +58,25 @@ pub struct SimGpsSource {
     pub dt: f64,
     pub t: f64,
     pub rng: StdRng,
-    pub every_n: usize,
-    pub counter: usize,
 }
 
 impl SimGpsSource {
-    pub fn new(state: DroneState, cfg: crate::sensors::GpsConfig, seed: u64, every_n: usize) -> Self {
+    pub fn new(state: DroneState, cfg: crate::sensors::GpsConfig, seed: u64) -> Self {
         Self {
             state,
             cfg: cfg.clone(),
             dt: 1.0 / cfg.rate_hz,
             t: 0.0,
             rng: StdRng::seed_from_u64(seed),
-            every_n,
-            counter: 0,
         }
     }
 }
 
 impl GpsSource for SimGpsSource {
-    fn read(&mut self) -> Option<GpsReading> {
-        self.counter += 1;
-        if self.counter % self.every_n != 0 {
-            return None;
-        }
+    fn read(&mut self) -> GpsReading {
         let r = crate::sensors::read_gps(&self.state, &self.cfg, &mut self.rng, self.t);
-        self.t += self.dt * self.every_n as f64;
-        Some(r)
+        self.t += self.dt;
+        r
     }
 }
 
@@ -94,8 +85,8 @@ pub struct SimActuatorSink {
     pub last_torque: Vec3,
 }
 
-impl SimActuatorSink {
-    pub fn new() -> Self {
+impl Default for SimActuatorSink {
+    fn default() -> Self {
         Self {
             last_thrust: 0.0,
             last_torque: Vec3::zeros(),
@@ -110,56 +101,126 @@ impl ActuatorSink for SimActuatorSink {
     }
 }
 
-/// File/UDP serial IMU adapter (7 floats per line: gx gy gz ax ay az t).
+// ---------- Serial stub ----------
+
+#[derive(Clone, Debug)]
+enum SerialSource {
+    File {
+        readings: Vec<ImuReading>,
+        idx: usize,
+    },
+    Socket,
+}
+
 pub struct SerialImu {
-    lines: std::io::Lines<BufReader<Box<dyn BufRead + Send>>>,
+    source: SerialSource,
+    socket: Option<UdpSocket>,
 }
 
 impl SerialImu {
-    pub fn from_file(path: &str) -> Result<Self, std::io::Error> {
+    pub fn from_readings(readings: Vec<ImuReading>) -> Self {
+        Self {
+            source: SerialSource::File { readings, idx: 0 },
+            socket: None,
+        }
+    }
+
+    pub fn from_file(path: &str) -> std::io::Result<Self> {
         let f = File::open(path)?;
-        let reader = BufReader::new(Box::new(f) as Box<dyn BufRead + Send>);
+        let reader = BufReader::new(f);
+        let mut readings = Vec::new();
+        for line in reader.lines() {
+            let line = match line {
+                Ok(l) => l,
+                Err(_) => continue,
+            };
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() < 7 {
+                continue;
+            }
+            let parse = |i: usize| parts[i].parse::<f64>().ok();
+            let (Some(gx), Some(gy), Some(gz), Some(ax), Some(ay), Some(az), Some(ts)) = (
+                parse(0),
+                parse(1),
+                parse(2),
+                parse(3),
+                parse(4),
+                parse(5),
+                parse(6),
+            ) else {
+                continue;
+            };
+            readings.push(ImuReading {
+                gyro: Vec3::new(gx, gy, gz),
+                accel: Vec3::new(ax, ay, az),
+                timestamp: ts,
+            });
+        }
         Ok(Self {
-            lines: reader.lines(),
+            source: SerialSource::File { readings, idx: 0 },
+            socket: None,
         })
     }
 
-    pub fn from_udp(sock: UdpSocket) -> Self {
-        // Wrap a UDP socket as a BufRead by reading one datagram per line.
-        let mut buf = [0u8; 1024];
-        let (n, _) = sock.recv(&mut buf).unwrap_or((0, std::net::SocketAddr::from(([0, 0, 0, 0], 0))));
-        let s = String::from_utf8_lossy(&buf[..n]).to_string();
-        let cursor = std::io::Cursor::new(s.into_bytes());
+    pub fn from_socket(socket: UdpSocket) -> Self {
+        let _ = socket.set_nonblocking(true);
         Self {
-            lines: BufReader::new(Box::new(cursor) as Box<dyn BufRead + Send>).lines(),
+            source: SerialSource::Socket,
+            socket: Some(socket),
         }
     }
 }
 
 impl ImuSource for SerialImu {
     fn read(&mut self) -> ImuReading {
-        if let Some(Ok(line)) = self.lines.next() {
-            let parts: Vec<f64> = line
-                .split_whitespace()
-                .filter_map(|s| s.parse().ok())
-                .collect();
-            if parts.len() >= 7 {
-                return ImuReading {
-                    gyro: Vec3::new(parts[0], parts[1], parts[2]),
-                    accel: Vec3::new(parts[3], parts[4], parts[5]),
-                    timestamp: parts[6],
-                };
+        match &mut self.source {
+            SerialSource::File { readings, idx } => {
+                if *idx < readings.len() {
+                    let r = readings[*idx].clone();
+                    *idx += 1;
+                    r
+                } else {
+                    ImuReading {
+                        gyro: Vec3::zeros(),
+                        accel: Vec3::zeros(),
+                        timestamp: 0.0,
+                    }
+                }
             }
-        }
-        ImuReading {
-            gyro: Vec3::zeros(),
-            accel: Vec3::zeros(),
-            timestamp: 0.0,
+            SerialSource::Socket => {
+                if let Some(sock) = &self.socket {
+                    let mut buf = [0u8; 256];
+                    if let Ok((n, _)) = sock.recv_from(&mut buf) {
+                        // expect 7 f64s (little endian) if available
+                        if n >= 7 * 8 {
+                            // best-effort parse
+                            let mut vals = [0f64; 7];
+                            for i in 0..7 {
+                                let mut b = [0u8; 8];
+                                b.copy_from_slice(&buf[i * 8..i * 8 + 8]);
+                                vals[i] = f64::from_le_bytes(b);
+                            }
+                            return ImuReading {
+                                gyro: Vec3::new(vals[0], vals[1], vals[2]),
+                                accel: Vec3::new(vals[3], vals[4], vals[5]),
+                                timestamp: vals[6],
+                            };
+                        }
+                    }
+                }
+                ImuReading {
+                    gyro: Vec3::zeros(),
+                    accel: Vec3::zeros(),
+                    timestamp: 0.0,
+                }
+            }
         }
     }
 }
 
-/// Line-oriented IMU adapter for real serial devices (same 7-float format).
+// ---------- Line-oriented hardware adapters (real devices) ----------
+
+/// IMU source reading text lines: "gx gy gz ax ay az ts".
 pub struct LineImu<R: BufRead> {
     reader: R,
 }
@@ -173,28 +234,44 @@ impl<R: BufRead> LineImu<R> {
 impl<R: BufRead> ImuSource for LineImu<R> {
     fn read(&mut self) -> ImuReading {
         let mut line = String::new();
-        if self.reader.read_line(&mut line).unwrap_or(0) > 0 {
-            let parts: Vec<f64> = line
-                .split_whitespace()
-                .filter_map(|s| s.parse().ok())
-                .collect();
-            if parts.len() >= 7 {
-                return ImuReading {
-                    gyro: Vec3::new(parts[0], parts[1], parts[2]),
-                    accel: Vec3::new(parts[3], parts[4], parts[5]),
-                    timestamp: parts[6],
-                };
+        loop {
+            line.clear();
+            match self.reader.read_line(&mut line) {
+                Ok(0) | Err(_) => {
+                    return ImuReading {
+                        gyro: Vec3::zeros(),
+                        accel: Vec3::zeros(),
+                        timestamp: 0.0,
+                    };
+                }
+                _ => {}
             }
-        }
-        ImuReading {
-            gyro: Vec3::zeros(),
-            accel: Vec3::zeros(),
-            timestamp: 0.0,
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() < 7 {
+                continue;
+            }
+            let parse = |i: usize| parts[i].parse::<f64>().ok();
+            let (Some(gx), Some(gy), Some(gz), Some(ax), Some(ay), Some(az), Some(ts)) = (
+                parse(0),
+                parse(1),
+                parse(2),
+                parse(3),
+                parse(4),
+                parse(5),
+                parse(6),
+            ) else {
+                continue;
+            };
+            return ImuReading {
+                gyro: Vec3::new(gx, gy, gz),
+                accel: Vec3::new(ax, ay, az),
+                timestamp: ts,
+            };
         }
     }
 }
 
-/// Line-oriented GPS adapter (7 floats: px py pz vx vy vz t).
+/// GPS source reading text lines: "x y z vx vy vz ts".
 pub struct LineGps<R: BufRead> {
     reader: R,
 }
@@ -208,28 +285,62 @@ impl<R: BufRead> LineGps<R> {
 impl<R: BufRead> GpsSource for LineGps<R> {
     fn read(&mut self) -> GpsReading {
         let mut line = String::new();
-        if self.reader.read_line(&mut line).unwrap_or(0) > 0 {
-            let parts: Vec<f64> = line
-                .split_whitespace()
-                .filter_map(|s| s.parse().ok())
-                .collect();
-            if parts.len() >= 7 {
-                return GpsReading {
-                    position: Vec3::new(parts[0], parts[1], parts[2]),
-                    velocity: Vec3::new(parts[3], parts[4], parts[5]),
-                    timestamp: parts[6],
-                };
+        loop {
+            line.clear();
+            match self.reader.read_line(&mut line) {
+                Ok(0) | Err(_) => {
+                    return GpsReading {
+                        position: Vec3::zeros(),
+                        velocity: Vec3::zeros(),
+                        timestamp: 0.0,
+                    };
+                }
+                _ => {}
             }
-        }
-        GpsReading {
-            position: Vec3::zeros(),
-            velocity: Vec3::zeros(),
-            timestamp: 0.0,
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() < 7 {
+                continue;
+            }
+            let parse = |i: usize| parts[i].parse::<f64>().ok();
+            let (Some(x), Some(y), Some(z), Some(vx), Some(vy), Some(vz), Some(ts)) = (
+                parse(0),
+                parse(1),
+                parse(2),
+                parse(3),
+                parse(4),
+                parse(5),
+                parse(6),
+            ) else {
+                continue;
+            };
+            return GpsReading {
+                position: Vec3::new(x, y, z),
+                velocity: Vec3::new(vx, vy, vz),
+                timestamp: ts,
+            };
         }
     }
 }
 
-/// PWM actuator sink: writes four motor duty values (quad-X mixer).
+/// Mix thrust and torque into four motor commands (quad-X layout), each in [0,1].
+pub fn mix_pwm(thrust: f64, torque: Vec3) -> [f32; 4] {
+    let t = thrust.clamp(0.0, 1.0);
+    // motor order: front-right, front-left, back-left, back-right
+    let m1 = t + torque.y + torque.z;
+    let m2 = t - torque.y + torque.z;
+    let m3 = t - torque.y - torque.z;
+    let m4 = t + torque.y - torque.z;
+    // roll contribution via torque.x split across front/back
+    let roll = torque.x;
+    let motors = [m1 + roll, m2 + roll, m3 - roll, m4 - roll];
+    let mut out = [0.0; 4];
+    for (i, m) in motors.iter().enumerate() {
+        out[i] = m.clamp(0.0, 1.0) as f32;
+    }
+    out
+}
+
+/// Actuator sink that writes four motor duty values as one text line.
 pub struct PwmActuator<W: Write> {
     writer: W,
 }
@@ -252,28 +363,9 @@ impl<W: Write> ActuatorSink for PwmActuator<W> {
     }
 }
 
-/// Mix thrust and torque into four motor commands (quad-X layout), each in [0,1].
-pub fn mix_pwm(thrust: f64, torque: Vec3) -> [f32; 4] {
-    let t = thrust.clamp(0.0, 1.0);
-    // motor order: front-right, front-left, back-left, back-right
-    let m1 = t + torque.y + torque.z;
-    let m2 = t - torque.y + torque.z;
-    let m3 = t - torque.y - torque.z;
-    let m4 = t + torque.y - torque.z;
-    // roll contribution via torque.x split across front/back
-    let roll = torque.x;
-    let motors = [m1 + roll, m2 + roll, m3 - roll, m4 - roll];
-    let mut out = [0.0; 4];
-    for (i, m) in motors.iter().enumerate() {
-        out[i] = m.clamp(0.0, 1.0) as f32;
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
     #[test]
     fn serial_imu_from_file() {
@@ -352,11 +444,27 @@ mod hw_tests {
             assert!(v >= 0.0 && v <= 1.0);
         }
         let avg: f32 = m.iter().sum::<f32>() / 4.0;
-        assert!((avg - thrust as f32).abs() < 1e-5, "avg={} thrust={}", avg, thrust);
+        assert!(
+            (avg - thrust as f32).abs() < 1e-5,
+            "avg={} thrust={}",
+            avg,
+            thrust
+        );
         // zero torque: all motors equal thrust.
         let m0 = mix_pwm(0.7, Vec3::zeros());
         for v in m0 {
             assert!((v - 0.7).abs() < 1e-6);
         }
+    }
+
+    #[test]
+    fn pwm_actuator_writes() {
+        let mut buf: Vec<u8> = Vec::new();
+        {
+            let mut act = PwmActuator::new(&mut buf);
+            act.write(0.5, Vec3::zeros());
+        }
+        let s = String::from_utf8(buf).unwrap();
+        assert!(s.contains("0.5"));
     }
 }

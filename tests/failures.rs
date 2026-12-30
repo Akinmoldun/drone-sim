@@ -1,12 +1,9 @@
-use drone_sim::control::{FlightController, Setpoint};
-use drone_sim::fusion::ComplementaryFusionEngine;
-use drone_sim::fusion::FusionEngine;
+use drone_sim::fusion::{AttitudeComplementaryFilter, ComplementaryFusionEngine, FusionEngine};
 use drone_sim::ground::GroundReceiver;
 use drone_sim::math::Vec3;
-use drone_sim::physics::{step, DroneConfig, DroneState};
+use drone_sim::physics::DroneState;
 use drone_sim::sensors::{read_gps, read_imu, GpsConfig, ImuConfig};
 use drone_sim::telemetry::{encode_signed, TelemetryError, TelemetryMessage};
-use drone_sim::FusionEngine;
 use ed25519_dalek::SigningKey;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -81,7 +78,6 @@ fn ground_receiver_message_loss_udp() {
     }
     assert_eq!(accepted, 90, "accepted={}", accepted);
     assert_eq!(last, 99);
-    let _ = last;
 }
 
 #[test]
@@ -98,8 +94,7 @@ fn tamper_header_byte_fails() {
 fn tamper_payload_byte_fails() {
     let (sk, vk) = keypair();
     let mut m = msg(1);
-    let bytes = encode_signed(&mut m, &sk);
-    let mut bytes = bytes;
+    let mut bytes = encode_signed(&mut m, &sk);
     let idx = bytes.len() / 2;
     // ensure outside signature field (trailing 64)
     assert!(idx < bytes.len() - 64);

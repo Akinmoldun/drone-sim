@@ -12,6 +12,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::net::UdpSocket;
 use std::time::{Duration, Instant};
+use tracing::info;
 
 #[derive(Parser, Debug)]
 struct Args {
@@ -75,9 +76,8 @@ fn main() {
     let mut senders: Vec<UdpSocket> = Vec::new();
     for i in 0..n_drones {
         let port: u16 = 9001 + i as u16;
-        let gr = GroundReceiver::bind(port, vk).unwrap_or_else(|_| {
-            GroundReceiver::bind(port + 100, vk).unwrap()
-        });
+        let gr = GroundReceiver::bind(port, vk)
+            .unwrap_or_else(|_| GroundReceiver::bind(port + 100, vk).unwrap());
         grounds.push(gr);
         let sender = UdpSocket::bind("0.0.0.0:0").unwrap();
         senders.push(sender);
@@ -146,11 +146,7 @@ fn main() {
                     };
                     base + Vec3::new(0.0, offset_y, 0.0)
                 }
-                "circle" => Vec3::new(
-                    5.0 * (t * 0.5).cos(),
-                    5.0 * (t * 0.5).sin() + offset_y,
-                    0.0,
-                ),
+                "circle" => Vec3::new(5.0 * (t * 0.5).cos(), 5.0 * (t * 0.5).sin() + offset_y, 0.0),
                 _ => Vec3::new(0.0, offset_y, 0.0),
             };
             let sp = Setpoint {
@@ -175,8 +171,16 @@ fn main() {
                     drone_id: i as u16,
                     seq: ctx.seq,
                     timestamp_ms: clock.now_ms(),
-                    position: [ctx.state.position.x, ctx.state.position.y, ctx.state.position.z],
-                    velocity: [ctx.state.velocity.x, ctx.state.velocity.y, ctx.state.velocity.z],
+                    position: [
+                        ctx.state.position.x,
+                        ctx.state.position.y,
+                        ctx.state.position.z,
+                    ],
+                    velocity: [
+                        ctx.state.velocity.x,
+                        ctx.state.velocity.y,
+                        ctx.state.velocity.z,
+                    ],
                     attitude: [
                         ctx.state.attitude.quaternion().w,
                         ctx.state.attitude.quaternion().i,
@@ -198,7 +202,7 @@ fn main() {
                 };
                 let _ = writeln!(
                     w,
-                    "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                     t,
                     i,
                     ctx.state.position.x,
@@ -228,8 +232,6 @@ fn main() {
                     wind.z
                 );
             }
-
-            let _ = input;
         }
 
         // ground poll

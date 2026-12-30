@@ -1,15 +1,10 @@
-use drone_sim::control::FlightController;
-use drone_sim::control::Setpoint;
-use drone_sim::fusion::AttitudeComplementaryFilter;
-use drone_sim::fusion::AttitudeEkf;
-use drone_sim::fusion::ComplementaryFusionEngine;
-use drone_sim::fusion::EkfFusionEngine;
-use drone_sim::fusion::FusionEngine;
+use drone_sim::fusion::{
+    AttitudeComplementaryFilter, AttitudeEkf, ComplementaryFusionEngine, EkfFusionEngine,
+    FusionEngine,
+};
 use drone_sim::math::Vec3;
 use drone_sim::physics::DroneState;
-use drone_sim::sensors::GpsConfig;
-use drone_sim::sensors::ImuConfig;
-use drone_sim::sensors::read_imu;
+use drone_sim::sensors::{read_imu, GpsConfig, ImuConfig};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
@@ -66,7 +61,6 @@ fn both_engines_run_behind_the_trait() {
     ];
     for mut fe in engines {
         let mut rng = StdRng::seed_from_u64(12);
-        let _ = &mut rng;
         for i in 0..100 {
             let imu = read_imu(&state, &cfg, &mut rng, i as f64 * 0.01);
             fe.process_imu(&imu, 0.01);

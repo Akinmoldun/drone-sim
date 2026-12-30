@@ -2,6 +2,7 @@ use crate::fusion::{AttitudeComplementaryFilter, AttitudeEkf, KalmanFilter};
 use crate::math::Vec3;
 use crate::physics::DroneState;
 use crate::sensors::{GpsReading, ImuReading};
+use nalgebra::Vector6;
 
 /// Common interface for attitude + position fusion backends.
 ///
@@ -25,7 +26,7 @@ pub struct ComplementaryFusionEngine {
 
 impl ComplementaryFusionEngine {
     pub fn new() -> Self {
-        let x0 = nalgebra::Vector6::zeros();
+        let x0 = Vector6::zeros();
         Self {
             kalman: KalmanFilter::new(&x0),
             attitude: AttitudeComplementaryFilter::new(),
@@ -71,7 +72,7 @@ pub struct EkfFusionEngine {
 
 impl EkfFusionEngine {
     pub fn new() -> Self {
-        let x0 = nalgebra::Vector6::zeros();
+        let x0 = Vector6::zeros();
         Self {
             kalman: KalmanFilter::new(&x0),
             attitude: AttitudeEkf::new(),

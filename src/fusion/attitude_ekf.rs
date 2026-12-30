@@ -1,6 +1,6 @@
 use crate::math::{Quat, Vec3};
 use crate::sensors::ImuReading;
-use nalgebra::{Matrix3, Matrix6, SMatrix, SVector, Vector3};
+use nalgebra::{Matrix3, Matrix6, SMatrix, SVector};
 
 const GRAVITY: f64 = 9.81;
 
@@ -77,7 +77,7 @@ impl AttitudeEkf {
         }
         // Unit specific force in body frame, measured and predicted.
         let f_meas = accel / a_norm;
-        let f_pred = self.attitude.inverse().transform_vector(&Vector3::z());
+        let f_pred = self.attitude.inverse().transform_vector(&Vec3::z());
 
         // Residual: f_meas - f_pred = [f_pred]x * dtheta.
         let y = f_meas - f_pred;
@@ -87,7 +87,9 @@ impl AttitudeEkf {
         let sigma = self.accel_noise / GRAVITY;
         let r = Matrix3::identity() * (sigma * sigma);
         let s: SMatrix<f64, 3, 3> = h * self.p * h.transpose() + r;
-        let s_inv = s.try_inverse().unwrap_or_else(SMatrix::<f64, 3, 3>::identity);
+        let s_inv = s
+            .try_inverse()
+            .unwrap_or_else(SMatrix::<f64, 3, 3>::identity);
         let k: SMatrix<f64, 6, 3> = self.p * h.transpose() * s_inv;
         let dx: SVector<f64, 6> = k * y;
 
@@ -149,7 +151,7 @@ mod tests {
             ekf.gyro_bias
         );
         // Attitude stays near level: gravity in body is close to +Z.
-        let up = ekf.attitude.inverse().transform_vector(&Vector3::z());
+        let up = ekf.attitude.inverse().transform_vector(&Vec3::z());
         assert!(up.x.abs() < 0.05 && up.y.abs() < 0.05, "up={:?}", up);
     }
 
@@ -179,9 +181,14 @@ mod tests {
         for i in 0..2000 {
             let r = read_imu(&state, &cfg, &mut rng, i as f64 * 0.01);
             ekf.update(&r, 0.01);
-            assert!(ekf.attitude.quaternion().coords.iter().all(|v| v.is_finite()));
+            assert!(ekf
+                .attitude
+                .quaternion()
+                .coords
+                .iter()
+                .all(|v| v.is_finite()));
         }
-        let up = ekf.attitude.inverse().transform_vector(&Vector3::z());
+        let up = ekf.attitude.inverse().transform_vector(&Vec3::z());
         assert!(up.z > 0.99, "up={:?}", up);
     }
 
