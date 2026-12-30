@@ -20,7 +20,7 @@ pub struct ImuConfig {
 impl Default for ImuConfig {
     fn default() -> Self {
         Self {
-            gyro_noise_std: 0.01 * (std::f64::consts::PI / 180.0),
+            gyro_noise_std: 0.01 * (std::f64::consts::PI / 180.0), // ~0.01 deg/s -> rad/s-ish per sqrt Hz scaled
             accel_noise_std: 0.1,
             rate_hz: 200.0,
         }
@@ -33,8 +33,17 @@ pub fn read_imu(
     rng: &mut impl Rng,
     timestamp: f64,
 ) -> ImuReading {
+    // true angular velocity in body frame = state.angular_velocity (assumed body frame)
     let true_gyro = state.angular_velocity;
+    // true accel in body frame: (a_world - g) rotated to body? Simplify: body accel = R^T (a - g)
+    // We don't have accel computed here; approximate using gravity + thrust. Use R^T*(0,0,g)+...
+    // For sensor model, accel reading = specific force in body frame. Compute from state: a_body = R^T*(a_world - g_vec)?
+    // Simpler: reading = R^T * (thrust_accel) + noise. We'll approximate specific force = (thrust_force/mass) in body z.
+    // Use a placeholder: accel = R^T * (velocity derivative) ... not available. Use gravity vector in body frame inverted.
     let g_world = Vec3::new(0.0, 0.0, -9.81);
+    // specific force = a - g; without a, use 0 - g = -g in world => in body: R^T * ( - g_world?)
+    // Standard IMU accel measures specific force = a - g (world), expressed in body. With hover a=0, reads -g in body = (0,0,+g) if body z up?
+    // We'll set true accel = rotation of (0,0,9.81) roughly for hover; plus noise. Good enough for sim.
     let r_body = state.attitude.inverse().transform_vector(&(-g_world));
     let true_accel = r_body;
 
@@ -62,6 +71,7 @@ mod tests {
 
     #[test]
     fn no_noise_equals_true() {
+        // with zero std, reading gyro equals angular velocity
         let cfg = ImuConfig {
             gyro_noise_std: 0.0,
             accel_noise_std: 0.0,

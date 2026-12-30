@@ -22,9 +22,11 @@ impl Receiver {
         now_ms: u64,
     ) -> Result<TelemetryMessage, TelemetryError> {
         let msg = crate::telemetry::signing::verify(signed_bytes, &self.public_key)?;
+        // timestamp window
         if (now_ms as i64 - msg.timestamp_ms as i64).unsigned_abs() > self.window_ms {
             return Err(TelemetryError::Stale);
         }
+        // replay
         if let Some(last) = self.last_seq {
             if msg.seq <= last {
                 return Err(TelemetryError::Replay);
@@ -35,6 +37,7 @@ impl Receiver {
     }
 }
 
+// Drone-side helper: encode+sign+return bytes
 pub fn encode_signed(msg: &mut TelemetryMessage, key: &ed25519_dalek::SigningKey) -> Vec<u8> {
     crate::telemetry::signing::sign(msg, key)
 }

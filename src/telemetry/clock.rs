@@ -1,9 +1,14 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Source of the current wall-clock time in milliseconds.
+///
+/// Inject this instead of calling `SystemTime::now()` directly so that
+/// unit tests can use a fake clock and stay deterministic.
 pub trait Clock {
     fn now_ms(&self) -> u64;
 }
 
+/// Real wall-clock source used in production.
 pub struct SystemClock;
 
 impl Clock for SystemClock {
@@ -15,6 +20,7 @@ impl Clock for SystemClock {
     }
 }
 
+/// Deterministic fake clock for tests.
 pub struct FakeClock {
     pub now: u64,
 }

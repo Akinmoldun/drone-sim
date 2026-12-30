@@ -157,8 +157,8 @@ mod tests {
         // Attitude stays near level: gravity in body is close to +Z.
         let up = ekf.attitude.inverse().transform_vector(&Vec3::z());
         assert!(up.x.abs() < 0.05 && up.y.abs() < 0.05, "up={:?}", up);
-        }
-    
+    }
+
     #[test]
     fn no_bias_no_estimate() {
         let mut ekf = AttitudeEkf::new();
@@ -168,14 +168,14 @@ mod tests {
             rate_hz: 100.0,
         };
         let state = DroneState::new();
-        let mut rng = StdRng::seed_from_u64*5);
+        let mut rng = StdRng::seed_from_u64(5);
         for i in 0..500 {
             let r = read_imu(&state, &cfg, &mut rng, i as f64 * 0.01);
             ekf.update(&r, 0.01);
         }
         assert!(ekf.gyro_bias.norm() < 0.01, "bias={:?}", ekf.gyro_bias);
     }
-    
+
     #[test]
     fn noisy_run_stays_finite_and_level() {
         let mut ekf = AttitudeEkf::new();
@@ -195,14 +195,14 @@ mod tests {
         let up = ekf.attitude.inverse().transform_vector(&Vec3::z());
         assert!(up.z > 0.99, "up={:?}", up);
     }
-    
+
     #[test]
     fn accel_gate_skips_large_specific_force() {
         // A 20 m/s^2 reading is outside the gate and must not move the estimate.
         let mut ekf = AttitudeEkf::new();
         let p_before = ekf.p;
         ekf.update_accel(Vec3::new(20.0, 0.0, 0.0));
-        assert_eq((ekf.attitude, Quat::identity());
+        assert_eq!(ekf.attitude, Quat::identity());
         let diff: f64 = (ekf.p - p_before).iter().map(|v| v.abs()).sum();
         assert!(diff < 1e-12, "covariance changed on gated accel");
     }
