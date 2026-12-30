@@ -76,8 +76,15 @@ fn main() {
     let mut senders: Vec<UdpSocket> = Vec::new();
     for i in 0..n_drones {
         let port: u16 = 9001 + i as u16;
-        let gr = GroundReceiver::bind(port, vk)
-            .unwrap_or_else(|_| GroundReceiver::bind(port + 100, vk).unwrap());
+        // Bind the receiver; if the preferred port is busy, fall back to
+        // port + 100 and keep the actual bound port so the sender targets it.
+        let (gr, actual_port) = match GroundReceiver::bind(port, vk) {
+            Ok(gr) => (gr, port),
+            Err(_) => {
+                let fallback = port + 100;
+                (GroundReceiver::bind(fallback, vk).unwrap(), fallback)
+            }
+        };
         grounds.push(gr);
         let sender = UdpSocket::bind("0.0.0.0:0").unwrap();
         senders.push(sender);
@@ -89,7 +96,7 @@ fn main() {
             rng: rand::rngs::StdRng::seed_from_u64(seed),
             last_gps: None,
             seq: 0,
-            port,
+            port: actual_port,
         });
     }
 
@@ -140,8 +147,8 @@ fn main() {
                     let phase = (t / 5.0) as usize % 4;
                     let base = match phase {
                         0 => Vec3::new(5.0, 0.0, 0.0),
-                        1 => Vec3::new(5.0, 5.0, 0.0),
-                        2 => Vec3::new(0.0, 5.0, 0.0),
+                        1 => Vec3::new(7.0, 5.0, 0.0),
+                        2 => Vec3::new(2.0, 5.0, 0.0),
                         _ => Vec3::zeros(),
                     };
                     base + Vec3::new(0.0, offset_y, 0.0)
@@ -179,17 +186,17 @@ fn main() {
                     velocity: [
                         ctx.state.velocity.x,
                         ctx.state.velocity.y,
-                        ctx.state.velocity.z,
+                        ctx.state.velocity.z
                     ],
                     attitude: [
                         ctx.state.attitude.quaternion().w,
                         ctx.state.attitude.quaternion().i,
-                        ctx.state.attitude.quaternion().j,
+                        ctx.state.attitude.quaternion().j
                         ctx.state.attitude.quaternion().k,
                     ],
                     signature: [0u8; 64],
                 };
-                let bytes = encode_signed(&mut msg, &sk);
+                let bytes = encode_signed(&mut msg, sk);
                 let addr = format!("127.0.0.1:{}", ctx.port);
                 let _ = senders[i].send_to(&bytes, &addr);
             }
