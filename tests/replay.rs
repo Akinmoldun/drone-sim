@@ -1,4 +1,5 @@
 use drone_sim::control::{FlightController, Setpoint};
+use drone_sim::fusion::ComplementaryFusionEngine;
 use drone_sim::fusion::FusionEngine;
 use drone_sim::hardware::SerialImu;
 use drone_sim::math::Vec3;
@@ -19,7 +20,7 @@ fn serial_imu_replay_matches_original() {
     let mut rng = StdRng::seed_from_u64(7);
     let mut state = DroneState::new();
     let mut fc = FlightController::new(cfg.clone());
-    let mut fe = FusionEngine::new();
+    let mut fe = ComplementaryFusionEngine::new();
 
     let mut imu_readings = Vec::new();
     let mut gps_readings = Vec::new();
@@ -48,6 +49,7 @@ fn serial_imu_replay_matches_original() {
         state = step(&state, &input, &cfg, dt);
     }
 
+    // Replay through SerialImu (file round-trip).
     let path = std::env::temp_dir().join("replay_imu.txt");
     {
         use std::io::Write;
@@ -63,7 +65,7 @@ fn serial_imu_replay_matches_original() {
     }
     let mut serial_imu = SerialImu::from_file(path.to_str().unwrap()).unwrap();
 
-    let mut fe2 = FusionEngine::new();
+    let mut fe2 = ComplementaryFusionEngine::new();
     let mut fc2 = FlightController::new(cfg.clone());
     let mut state2 = DroneState::new();
     let mut gps_idx = 0usize;

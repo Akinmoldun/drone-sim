@@ -1,5 +1,5 @@
 use drone_sim::control::PidController;
-use drone_sim::math::quat::{quat_from_axis_angle, rotate};
+use drone_sim::math::quat::quat_from_axis_angle;
 use drone_sim::math::vec3::vec3;
 use drone_sim::telemetry::{encode_signed, TelemetryMessage};
 use ed25519_dalek::SigningKey;
@@ -27,6 +27,7 @@ proptest! {
         let sk = SigningKey::from_bytes(&[7u8; 32]);
         let vk = sk.verifying_key();
         let mut msg = TelemetryMessage {
+            drone_id: 0,
             seq,
             timestamp_ms: 1000,
             position: [1.0,2.0,3.0],

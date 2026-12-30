@@ -9,6 +9,7 @@ fn keypair() -> (SigningKey, ed25519_dalek::VerifyingKey) {
 
 fn make_msg(seq: u64, ts: u64) -> TelemetryMessage {
     TelemetryMessage {
+        drone_id: 0,
         seq,
         timestamp_ms: ts,
         position: [1.0, 2.0, 3.0],
@@ -34,6 +35,7 @@ fn clock_skew_real_clock_beyond_window_rejected() {
     let (sk, vk) = keypair();
     let clock = SystemClock;
     let now = clock.now_ms();
+    // 10 s in the past: outside the 5 s window
     let mut m = make_msg(2, now.saturating_sub(10_000));
     let bytes = encode_signed(&mut m, &sk);
     let mut rx = drone_sim::telemetry::Receiver::new(vk);

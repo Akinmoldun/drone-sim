@@ -1,9 +1,10 @@
-use drone_sim::fusion::{AttitudeEKF, FusionEngine};
+use drone_sim::fusion::{AttitudeComplementaryFilter, ComplementaryFusionEngine};
 use drone_sim::ground::GroundReceiver;
 use drone_sim::math::Vec3;
 use drone_sim::physics::DroneState;
 use drone_sim::sensors::{read_gps, read_imu, GpsConfig, ImuConfig};
 use drone_sim::telemetry::{encode_signed, TelemetryError, TelemetryMessage};
+use drone_sim::FusionEngine;
 use ed25519_dalek::SigningKey;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -17,6 +18,7 @@ fn keypair() -> (SigningKey, ed25519_dalek::VerifyingKey) {
 
 fn msg(seq: u64) -> TelemetryMessage {
     TelemetryMessage {
+        drone_id: 0,
         seq,
         timestamp_ms: 1000,
         position: [1.0, 2.0, 3.0],
@@ -34,7 +36,7 @@ fn message_loss_no_stall_and_seq_gaps_tolerated() {
     let mut last_accepted = 0u64;
     for seq in 1u64..=100 {
         if seq % 10 == 0 {
-            continue;
+            continue; // 10% dropped
         }
         let mut m = msg(seq);
         let bytes = encode_signed(&mut m, &sk);
@@ -60,6 +62,7 @@ fn ground_receiver_message_loss_udp() {
         let bytes = encode_signed(&mut m, &sk);
         let _ = sock.send_to(&bytes, "127.0.0.1:18971");
     }
+    // poll until no more packets arrive for a short quiet period
     let mut accepted = 0u64;
     let mut last = 0u64;
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
@@ -84,7 +87,7 @@ fn tamper_header_byte_fails() {
     let (sk, vk) = keypair();
     let mut m = msg(1);
     let mut bytes = encode_signed(&mut m, &sk);
-    bytes[0] ^= 0xff;
+    bytes[0] ^= 0xff; // seq region
     let res = drone_sim::telemetry::signing::verify(&bytes, &vk);
     assert!(res.is_err());
 }
@@ -96,6 +99,7 @@ fn tamper_payload_byte_fails() {
     let bytes = encode_signed(&mut m, &sk);
     let mut bytes = bytes;
     let idx = bytes.len() / 2;
+    // ensure outside signature field (trailing 64)
     assert!(idx < bytes.len() - 64);
     bytes[idx] ^= 0xff;
     let res = drone_sim::telemetry::signing::verify(&bytes, &vk);
@@ -108,7 +112,7 @@ fn tamper_byte_before_signature_fails() {
     let mut m = msg(1);
     let bytes = encode_signed(&mut m, &sk);
     let mut bytes = bytes;
-    let idx = bytes.len() - 65;
+    let idx = bytes.len() - 65; // last byte before signature
     bytes[idx] ^= 0xff;
     let res = drone_sim::telemetry::signing::verify(&bytes, &vk);
     assert!(res.is_err());
@@ -130,8 +134,10 @@ fn signature_boundary_unsigned_equals_full_minus_64() {
     let (sk, vk) = keypair();
     let mut m = msg(1);
     let bytes = encode_signed(&mut m, &sk);
+    // bytes signed are exactly bytes minus trailing 64
     let unsigned = m.unsigned_bytes();
     assert_eq!(unsigned, bytes[..bytes.len() - 64]);
+    // re-encoding after decode gives identical bytes
     let decoded = drone_sim::telemetry::signing::verify(&bytes, &vk).unwrap();
     let reencoded = bincode::serialize(&decoded).unwrap();
     assert_eq!(reencoded, bytes);
@@ -139,7 +145,7 @@ fn signature_boundary_unsigned_equals_full_minus_64() {
 
 #[test]
 fn gps_spike_does_not_jump_estimate() {
-    let mut fe = FusionEngine::new();
+    let mut fe = ComplementaryFusionEngine::new();
     let mut rng = StdRng::seed_from_u64(1);
     let icfg = ImuConfig::default();
     let gcfg = GpsConfig::default();
@@ -161,7 +167,7 @@ fn gps_spike_does_not_jump_estimate() {
 
 #[test]
 fn gps_dropout_no_panic_bounded() {
-    let mut fe = FusionEngine::new();
+    let mut fe = ComplementaryFusionEngine::new();
     let mut rng = StdRng::seed_from_u64(2);
     let icfg = ImuConfig::default();
     let gcfg = GpsConfig::default();
@@ -180,7 +186,7 @@ fn gps_dropout_no_panic_bounded() {
 
 #[test]
 fn imu_bias_causes_attitude_drift() {
-    let mut ekf = AttitudeEKF::new();
+    let mut ekf = AttitudeComplementaryFilter::new();
     let mut rng = StdRng::seed_from_u64(3);
     let cfg = ImuConfig {
         gyro_noise_std: 0.0,
@@ -190,17 +196,20 @@ fn imu_bias_causes_attitude_drift() {
     let state = DroneState::new();
     for i in 0..200 {
         let mut r = read_imu(&state, &cfg, &mut rng, i as f64 * 0.01);
-        r.gyro = r.gyro + Vec3::new(0.0, 0.0, 0.5);
+        r.gyro = r.gyro + Vec3::new(0.0, 0.0, 0.5); // constant gyro bias (yaw)
         ekf.update(&r, 0.01);
     }
     let q = ekf.attitude.quaternion();
+    // angle magnitude from identity (yaw)
     let angle = 2.0 * q.w.clamp(-1.0, 1.0).acos();
+    // complementary filter does not estimate bias, so drift accumulates
     assert!(angle > 0.1, "angle={}", angle);
 }
 
 #[test]
 fn attitude_complementary_does_not_estimate_gyro_bias() {
-    let mut ekf = AttitudeEKF::new();
+    // documents known limitation: gyro_bias field stays zero
+    let mut ekf = AttitudeComplementaryFilter::new();
     let mut rng = StdRng::seed_from_u64(4);
     let cfg = ImuConfig {
         gyro_noise_std: 0.0,
