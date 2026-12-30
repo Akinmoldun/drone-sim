@@ -83,19 +83,31 @@ Fixed loop (100 Hz, dt = 0.01 s):
 ## Sensors and rates
 
 - IMU: 200 Hz config, sampled once per simulation step (100 Hz loop). Each reading carries gyro (rad/s) and accel (m/s^2) in the body frame, plus a timestamp (simulated seconds).
-- GPS: 5 Hz config, sampled every 20 simulation steps. Each reading carries position (m) and velocity (m/s).
-- Telemetry: 10 Hz, sent every 10 simulation steps.
+- GPS: 5 Hz config, sampled every 20 simulation steps. Each reading carries position (m) and velocity (m/s) in the world frame, plus a timestamp.
+- Noise is additive Gaussian with configurable standard deviations.
 
-- Join groups:
-    - `sp_*`: setpoint position.
-    - `sp_*`: setpoint position.
-    - `sp_*`: setpoint position.
-    - `sp_*`: setpoint position.
-- `sp_*`: setpoint position.
-- `sp_*`: setpoint position.
-- `sp_*`: setpoint position.
-- `sp_*`: setpoint position.
+## Telemetry and signing
 
+- Each message carries `seq`, `timestamp_ms`, position, velocity, attitude, and a 64-byte Ed25519 signature.
+- Signed bytes are all fields except the signature. The signature covers exactly those bytes.
+- The ground receiver checks the signature, a 5 second timestamp window, and replay (`seq` must strictly increase).
+- `timestamp_ms` uses wall-clock milliseconds in production. The clock source is injectable through the `Clock` trait (`SystemClock` in production, `FakeClock` in tests) so unit tests stay deterministic.
+- The Ed25519 signing key is hardcoded to `[7u8; 32]` and is a demo key only. Replace it with a secret loaded from a file or environment variable before any production use.
+
+## CSV log format
+
+When `--log <path>` is given, the file has this header:
+
+```
+t,drone,x,y,z,vx,vy,vz,roll,pitch,yaw,imu_gx,imu_gy,imu_gz,imu_ax,imu_ay,imu_az,gps_x,gps_y,gps_z,fused_x,fused_y,fused_z,sp_x,sp_y,sp_z,wind_x,wind_y,wind_z
+```
+
+- One row per drone per simulation step (100 Hz).
+- `t` is simulated time in seconds; `drone` is the drone index.
+- `roll`/`pitch`/`yaw` come from the fused attitude.
+- `imu_*` are the IMU readings for that step.
+- `gps_*` are the last GPS reading (empty when no GPS arrived this step).
+- `fused_*` is the fused position; `sp_*` is the setpoint.
 - `wind_*` is the wind velocity applied that step.
 - `plot.py` reads `x` and `y` by column name.
 
