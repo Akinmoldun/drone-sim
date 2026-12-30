@@ -83,30 +83,19 @@ Fixed loop (100 Hz, dt = 0.01 s):
 ## Sensors and rates
 
 - IMU: 200 Hz config, sampled once per simulation step (100 Hz loop). Each reading carries gyro (rad/s) and accel (m/s^2) in the body frame, plus a timestamp (simulated seconds).
-- GPS: 5 Hz config, sampled every 20 simulation steps. Each reading carries position (m) and velocity (m/s) in the world frame, plus a timestamp.
-- Noise is additive Gaussian with configurable standard deviations.
+- GPS: 5 Hz config, sampled every 20 simulation steps. Each reading carries position (m) and velocity (m/s).
+- Telemetry: 10 Hz, sent every 10 simulation steps.
 
-## Telemetry and signing
+- Join groups:
+    - `sp_*`: setpoint position.
+    - `sp_*`: setpoint position.
+    - `sp_*`: setpoint position.
+    - `sp_*`: setpoint position.
+- `sp_*`: setpoint position.
+- `sp_*`: setpoint position.
+- `sp_*`: setpoint position.
+- `sp_*`: setpoint position.
 
-- Each message carries `seq`, `timestamp_ms`, position, velocity, attitude, and a 64-byte Ed25519 signature.
-- Signed bytes are all fields except the signature. The signature covers exactly those bytes.
-- The ground receiver checks the signature, a 5 s timestamp window, and replay (`seq` must strictly increase).
-- `timestamp_ms` uses wall-clock milliseconds in production. The clock source is injectable through the `Clock` trait (`SystemClock` in production, `FakeClock` in tests) so unit tests stay deterministic.
-
-## CSV log format
-
-When `--log <path>` is given, the file has this header:
-
-```
-t,drone,x,y,z,vx,vy,vz,roll,pitch,yaw,imu_gx,imu_gy,imu_gz,imu_ax,imu_ay,imu_az,gps_x,gps_y,gps_z,fused_x,fused_y,fused_z,sp_x,sp_y,sp_z,wind_x,wind_y,wind_z
-```
-
-- One row per drone per simulation step (100 Hz).
-- `t` is simulated time in seconds; `drone` is the drone index.
-- `roll`/`pitch`/`yaw` come from the fused attitude.
-- `imu_*` are the IMU readings for that step.
-- `gps_*` are the last GPS reading (empty when no GPS arrived this step).
-- `fused_*` is the fused position; `sp_*` is the setpoint.
 - `wind_*` is the wind velocity applied that step.
 - `plot.py` reads `x` and `y` by column name.
 
@@ -114,8 +103,8 @@ t,drone,x,y,z,vx,vy,vz,roll,pitch,yaw,imu_gx,imu_gy,imu_gz,imu_ax,imu_ay,imu_az,
 
 `src/hardware.rs` defines three traits so the same control and fusion code can later drive real hardware:
 
-- `ImuSource`: `read()` -> ImuReading
-- `GpsSource`: `read()` -> GpsReading
+- `ImuSource`: `read() -> Option<ImuReading>` (None when no data is available)
+- `GpsSource`: `read() -> Option<GpsReading>` (None when no data is available)
 - `ActuatorSink`: `write(thrust, torque)`
 
 Implementations:
@@ -130,26 +119,26 @@ The replay test proves the round trip: it logs IMU readings from a simulated run
 
 ## Tests
 
-69 tests in total:
+70 tests in total:
 
 - Unit tests in each module (physics, sensors, fusion, control, telemetry, hardware).
 - Integration tests in `tests/failures.rs`: message loss (10% drop), UDP loss, tamper (header, payload, byte before signature), replay rejection, signature boundary, GPS spike, GPS dropout, and honest IMU bias drift.
 - Integration tests in `tests/ekf.rs`: EKF gyro-bias estimation, both engines behind the trait, GPS spike/dropout.
-- Integration tests in `tests/multi.rs`: two drones follow distinct setpoints; distinct telemetry ports; wind changes trajectory.
-- Property tests in `tests/props.rs`: quaternion normalization, PID limits, telemetry roundtrip.
+- Integration tests in `tests/multi.rs`: two drones follow distinct setpoints; distinct telemetry ports.
+- Property tests in `tests/props.rs`: quaternion normalization, PID limits, telemetry round trip.
 - Replay test in `tests/replay.rs`: serial IMU replay matches the original run.
 - Clock tests in `tests/clock_skew.rs`: real clock within and beyond the 5 s window.
 
 Run with `cargo test`. Lint with `cargo clippy`. Format check with `cargo fmt --check`.
 
-## Benchmarks
-
-Run `cargo bench`. Physics step and sign/verify are measured.
-
 ## Dependencies
 
 - `nalgebra`, `rand`, `rand_distr`, `serde`, `bincode`, `ed25519-dalek`, `tracing`, `clap`.
 - Dev: `criterion`, `proptest`.
+
+## Benchmarks
+
+Run `cargo bench`. Physics step and sign/verify are measured.
 
 ## Future work
 
@@ -157,7 +146,3 @@ Run `cargo bench`. Physics step and sign/verify are measured.
 - Real serial/GPS drivers and hardware-in-the-loop.
 - Per-drone wind fields and obstacle avoidance.
 - Richer telemetry (battery, motor RPM).
-
-## License
-
-MIT. See `LICENSE`.
