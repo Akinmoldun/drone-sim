@@ -1,7 +1,9 @@
-use drone_sim::fusion::{AttitudeComplementaryFilter, ComplementaryFusionEngine};
+use drone_sim::control::{FlightController, Setpoint};
+use drone_sim::fusion::ComplementaryFusionEngine;
+use drone_sim::fusion::FusionEngine;
 use drone_sim::ground::GroundReceiver;
 use drone_sim::math::Vec3;
-use drone_sim::physics::DroneState;
+use drone_sim::physics::{step, DroneConfig, DroneState};
 use drone_sim::sensors::{read_gps, read_imu, GpsConfig, ImuConfig};
 use drone_sim::telemetry::{encode_signed, TelemetryError, TelemetryMessage};
 use drone_sim::FusionEngine;

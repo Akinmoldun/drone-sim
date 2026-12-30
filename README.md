@@ -90,7 +90,7 @@ Fixed loop (100 Hz, dt = 0.01 s):
 
 - Each message carries `seq`, `timestamp_ms`, position, velocity, attitude, and a 64-byte Ed25519 signature.
 - Signed bytes are all fields except the signature. The signature covers exactly those bytes.
-- The ground receiver checks the signature, a 5 second timestamp window, and replay (`seq` must strictly increase).
+- The ground receiver checks the signature, a 5 s timestamp window, and replay (`seq` must strictly increase).
 - `timestamp_ms` uses wall-clock milliseconds in production. The clock source is injectable through the `Clock` trait (`SystemClock` in production, `FakeClock` in tests) so unit tests stay deterministic.
 
 ## CSV log format
@@ -114,8 +114,8 @@ t,drone,x,y,z,vx,vy,vz,roll,pitch,yaw,imu_gx,imu_gy,imu_gz,imu_ax,imu_ay,imu_az,
 
 `src/hardware.rs` defines three traits so the same control and fusion code can later drive real hardware:
 
-- `ImuSource`: `read() -> ImuReading`
-- `GpsSource`: `read() -> GpsReading`
+- `ImuSource`: `read()` -> ImuReading
+- `GpsSource`: `read()` -> GpsReading
 - `ActuatorSink`: `write(thrust, torque)`
 
 Implementations:
@@ -130,13 +130,13 @@ The replay test proves the round trip: it logs IMU readings from a simulated run
 
 ## Tests
 
-67 tests in total:
+69 tests in total:
 
 - Unit tests in each module (physics, sensors, fusion, control, telemetry, hardware).
 - Integration tests in `tests/failures.rs`: message loss (10% drop), UDP loss, tamper (header, payload, byte before signature), replay rejection, signature boundary, GPS spike, GPS dropout, and honest IMU bias drift.
 - Integration tests in `tests/ekf.rs`: EKF gyro-bias estimation, both engines behind the trait, GPS spike/dropout.
-- Integration tests in `tests/multi.rs`: two drones follow distinct setpoints; distinct telemetry ports.
-- Property tests in `tests/props.rs`: quaternion normalization, PID limits, telemetry round trip.
+- Integration tests in `tests/multi.rs`: two drones follow distinct setpoints; distinct telemetry ports; wind changes trajectory.
+- Property tests in `tests/props.rs`: quaternion normalization, PID limits, telemetry roundtrip.
 - Replay test in `tests/replay.rs`: serial IMU replay matches the original run.
 - Clock tests in `tests/clock_skew.rs`: real clock within and beyond the 5 s window.
 
