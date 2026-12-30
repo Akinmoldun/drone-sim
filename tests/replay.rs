@@ -1,10 +1,10 @@
 use drone_sim::control::{FlightController, Setpoint};
 use drone_sim::fusion::ComplementaryFusionEngine;
-use drone_sim::fusion::FusionEngine;
 use drone_sim::hardware::SerialImu;
 use drone_sim::math::Vec3;
 use drone_sim::physics::{step, DroneConfig, DroneState};
 use drone_sim::sensors::{read_gps, read_imu, GpsConfig, ImuConfig};
+use drone_sim::FusionEngine;
 use drone_sim::ImuSource;
 use rand::rngs::StdRng;
 use rand::SeedableRng;
@@ -70,7 +70,7 @@ fn serial_imu_replay_matches_original() {
     let mut state2 = DroneState::new();
     let mut gps_idx = 0usize;
     for i in 0..n {
-        let imu = serial_imu.read();
+        let imu = serial_imu.read().unwrap();
         fe2.process_imu(&imu, dt);
         fe2.predict(dt);
         if i % 20 == 0 {
