@@ -147,8 +147,8 @@ fn main() {
                     let phase = (t / 5.0) as usize % 4;
                     let base = match phase {
                         0 => Vec3::new(5.0, 0.0, 0.0),
-                        1 => Vec3::new(7.0, 5.0, 0.0),
-                        2 => Vec3::new(2.0, 5.0, 0.0),
+                        1 => Vec3::new(5.0, 5.0, 0.0),
+                        2 => Vec3::new(0.0, 5.0, 0.0),
                         _ => Vec3::zeros(),
                     };
                     base + Vec3::new(0.0, offset_y, 0.0)
@@ -186,17 +186,17 @@ fn main() {
                     velocity: [
                         ctx.state.velocity.x,
                         ctx.state.velocity.y,
-                        ctx.state.velocity.z
+                        ctx.state.velocity.z,
                     ],
                     attitude: [
                         ctx.state.attitude.quaternion().w,
                         ctx.state.attitude.quaternion().i,
-                        ctx.state.attitude.quaternion().j
+                        ctx.state.attitude.quaternion().j,
                         ctx.state.attitude.quaternion().k,
                     ],
                     signature: [0u8; 64],
                 };
-                let bytes = encode_signed(&mut msg, sk);
+                let bytes = encode_signed(&mut msg, &sk);
                 let addr = format!("127.0.0.1:{}", ctx.port);
                 let _ = senders[i].send_to(&bytes, &addr);
             }
