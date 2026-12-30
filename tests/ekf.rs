@@ -1,10 +1,11 @@
+use drone_sim::control::{FlightController, Setpoint};
 use drone_sim::fusion::{
     AttitudeComplementaryFilter, AttitudeEkf, ComplementaryFusionEngine, EkfFusionEngine,
     FusionEngine,
 };
 use drone_sim::math::Vec3;
-use drone_sim::physics::DroneState;
-use drone_sim::sensors::{read_imu, GpsConfig, ImuConfig};
+use drone_sim::physics::{step, DroneConfig, DroneState};
+use drone_sim::sensors::{read_gps, read_imu, GpsConfig, ImuConfig};
 use rand::rngs::StdRng;
 use rand::SeedableRng;
 
@@ -95,4 +96,48 @@ fn ekf_engine_handles_gps_spike_and_dropout() {
     }
     let s = fe.state();
     assert!(s.position.norm() < 10.0, "pos={:?}", s.position);
+}
+
+/// Closed-loop hover: the EKF backend must keep tracking error small.
+/// This fails if accelerometer corrections are allowed to corrupt yaw.
+#[test]
+fn ekf_closed_loop_hover_tracking_error_bounded() {
+    let cfg = DroneConfig::default();
+    let icfg = ImuConfig::default();
+    let gcfg = GpsConfig::default();
+    let dt = 0.01;
+    let n = 6000usize;
+
+    let mut state = DroneState::new();
+    let mut fc = FlightController::new(cfg.clone());
+    let mut fe = EkfFusionEngine::new();
+    let mut rng = rand::rngs::StdRng::seed_from_u64(7);
+
+    let mut sq_err = 0.0;
+    let mut count = 0usize;
+    for i in 0..n {
+        let t = i as f64 * dt;
+        let imu = read_imu(&state, &icfg, &mut rng, t);
+        fe.process_imu(&imu, dt);
+        fe.predict(dt);
+        if i % 20 == 0 {
+            let gps = read_gps(&state, &gcfg, &mut rng, t);
+            fe.process_gps(&gps);
+        }
+        let sp = Setpoint {
+            position: Vec3::zeros(),
+            velocity: Vec3::zeros(),
+            yaw: 0.0,
+        };
+        let fused = fe.state();
+        let input = fc.update(&fused, &sp, dt);
+        state = step(&state, &input, &cfg, dt);
+        if t >= 10.0 {
+            let err = (state.position - sp.position).norm();
+            sq_err += err * err;
+            count += 1;
+        }
+    }
+    let rms = (sq_err / count as f64).sqrt();
+    assert!(rms < 2.0, "rms={}", rms);
 }
